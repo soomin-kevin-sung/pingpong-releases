@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+
+// Keep everything outside the two marked sections authored by hand.
+function section(markdown, name, content) {
+  const start = '<!-- pingpong:' + name + ' -->';
+  const end = '<!-- /pingpong:' + name + ' -->';
+  const before = markdown.indexOf(start);
+  const after = markdown.indexOf(end);
+  assert(before >= 0 && after > before && before === markdown.lastIndexOf(start)
+    && after === markdown.lastIndexOf(end), 'Missing or duplicate README section: ' + name);
+  return markdown.slice(0, before + start.length) + '\n' + content + '\n' + markdown.slice(after);
+}
+
+export function readme(markdown, info) {
+  const label = info.beta ? '베타' : '정식';
+  const line = '**[Windows x64 다운로드](' + info.installer.url + ')** · '
+    + info.tag + ' ' + label + ' · [변경 사항](' + info.release + ')';
+  const updated = section(markdown, 'download', line);
+  return section(updated, 'upgrade', info.beta
+    ? '이 베타는 자동으로 설치되지 않습니다.'
+    : '앱의 설정에서 업데이트 상태를 확인하세요. 수동으로 새 버전을 설치하려면 아래 순서를 따르세요.');
+}

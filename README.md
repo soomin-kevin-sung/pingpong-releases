@@ -2,14 +2,18 @@
 
 서로 다른 곳에 있는 PC를 하나의 가상 LAN으로 연결해 친구와 함께 게임할 수 있습니다.
 
+<!-- pingpong:download -->
 **[Windows x64 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.17/pingpong-0.1.17-windows-x64-setup.exe)** · 0.1.17 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.17)
+<!-- /pingpong:download -->
 
 설치에는 관리자 승인이 필요합니다. Windows에서 ‘알 수 없는 게시자’로 표시될 수 있습니다.
 
 <details>
 <summary>이전 버전이 설치되어 있다면</summary>
 
+<!-- pingpong:upgrade -->
 이 베타는 자동으로 설치되지 않습니다.
+<!-- /pingpong:upgrade -->
 
 1. 트레이에서 핑퐁을 종료합니다.
 2. **Windows 설정 → 앱 → 설치된 앱**에서 PingPong을 제거합니다.

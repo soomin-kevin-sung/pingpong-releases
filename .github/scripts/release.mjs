@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+export const project = 'soomin-kevin-sung/pingpong-releases';
+export const origin = 'https://github.com/' + project;
+const publicKey = createPublicKey(readFileSync(new URL('updater-public.pem', import.meta.url)));
+const maxBytes = 256 * 1024 * 1024;
+const metaName = 'pingpong-update-v4.json';
+const part = '(?:0|[1-9][0-9]{0,4})';
+const triplet = new RegExp('^' + [part,part,part].join('\\.') + '$');
+
+function versionCode(value) {
+  assert.equal(typeof value, 'string');
+  assert(triplet.test(value) && value.trim() === value, 'Invalid version');
+  return value.split('.').reduce((n, field) => {
+    assert(+field < 65535, 'Version field out of range');
+    return n * 65536 + Number(field);
+  }, 0);
+}
+
+export function newest(releases) {
+  // The API list is not ordered by publication date. Never use /releases/latest:
+  // that endpoint excludes beta builds and can point at an older release.
+  const visible = releases.filter(r => r.draft === false && Number.isFinite(Date.parse(r.published_at)));
+  assert(visible.length, 'No published releases');
+  return visible.sort((a,b) => Date.parse(b.published_at) - Date.parse(a.published_at) || b.id - a.id)[0];
+}
+
+export function describe(r) {
+  const tag = r.tag_name;
+  assert.equal(typeof tag, 'string');
+  assert(tag.startsWith('v') && r.draft === false && Number.isFinite(Date.parse(r.published_at)), 'Not a published vX.Y.Z release');
+  assert.equal(typeof r.prerelease, 'boolean');
+  const version = tag.slice(1);
+  assert(versionCode(version) > 0, 'Not an installable release');
+  const file = 'pingpong-' + version + '-windows-x64-setup.exe';
+  function asset(name, limit) {
+    const matches = r.assets.filter(a => a.name === name);
+    assert.equal(matches.length, 1, 'Need exactly one ' + name);
+    const a = matches[0];
+    const url = origin + '/releases/download/' + tag + '/' + name;
+    assert.equal(a.browser_download_url, url, 'Unexpected asset link');
+    assert.equal(a.state, 'uploaded', 'Upload incomplete');
+    assert(Number.isSafeInteger(a.size) && a.size > 0 && a.size <= limit, 'Invalid asset size');
+    return { url, size: a.size, digest: a.digest };
+  }
+  const installer = asset(file, maxBytes);
+  const metadata = asset(metaName, 2048);
+  return { tag, version, beta: r.prerelease, published: r.published_at,
+    release: origin + '/releases/tag/' + tag, installer, metadata };
+}
+
+export function verifyMetadata(bytes, release, key = publicKey) {
+  // Match the desktop updater's v4 byte format. GitHub, not the signed
+  // compatibility channel, distinguishes a beta from a regular release.
+  assert(bytes.length <= 2048 && bytes.length === release.metadata.size, 'Wrong metadata length');
+  const { manifest: m, signature } = JSON.parse(bytes.toString('utf8'));
+  assert.equal(m.version, release.version, 'Release and metadata versions differ');
+  assert(versionCode(m.min_supported_version) <= versionCode(m.version), 'Invalid minimum version');
+  assert.equal(m.size, release.installer.size, 'Installer length differs from manifest');
+  assert(/^[A-F0-9]{64}$/.test(m.sha256) && /^[A-F0-9]{64}$/.test(m.index_sha256), 'Bad hash');
+  assert(typeof signature === 'string' && /^[A-Za-z0-9+/]{512}$/.test(signature), 'Bad signature encoding');
+  const expected = {schema:4, product:'pingpong', channel:'stable', platform:'windows-x64',
+    version:m.version, min_supported_version:m.min_supported_version, size:m.size,
+    sha256:m.sha256, index_sha256:m.index_sha256};
+  assert(bytes.equals(Buffer.from(JSON.stringify({manifest:expected,signature}))), 'Non-canonical or unsupported metadata');
+  assert(verify('sha256', Buffer.from(JSON.stringify(expected)), key, Buffer.from(signature,'base64')),
+    'Release signature verification failed');
+  return m.sha256.toLowerCase();
+}
+
+async function download(asset, fetcher, keep = false) {
+  const response = await fetcher(asset.url, { signal:AbortSignal.timeout(120000) });
+  assert.equal(response.status, 200, 'Asset not downloadable: ' + response.status);
+  const hash = createHash('sha256');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    assert(size <= asset.size, 'Oversized download');
+    hash.update(chunk);
+    if (keep) chunks.push(chunk);
+  }
+  assert.equal(size, asset.size, 'Truncated download');
+  const digest = hash.digest('hex');
+  if (asset.digest != null) assert.equal(asset.digest, 'sha256:' + digest, 'GitHub digest mismatch');
+  return keep ? Buffer.concat(chunks) : digest;
+}
+
+export async function verifyRelease(r, fetcher = fetch, key = publicKey) {
+  const info = describe(r);
+  const data = await download(info.metadata, fetcher, true);
+  const digest = verifyMetadata(data, info, key);
+  const actual = await download(info.installer, fetcher);
+  assert.equal(actual, digest, 'Installer does not match signed SHA-256');
+  return info;
+}
+
+export async function published(fetcher = fetch) {
+  const results = [];
+  for (let page = 1; ; ++page) {
+    const url = 'https://api.github.com/repos/' + project + '/releases?per_page=100&page=' + page;
+    const res = await fetcher(url, {redirect:'error', signal:AbortSignal.timeout(20000),
+      headers:{Accept:'application/vnd.github+json','Cache-Control':'no-cache'}});
+    assert.equal(res.status,200,'Release listing failed: ' + res.status);
+    const items = await res.json();
+    assert(Array.isArray(items), 'Invalid release list');
+    results.push(...items);
+    if (items.length < 100) return newest(results);
+  }
+}

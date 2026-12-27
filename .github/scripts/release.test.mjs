@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import test from 'node:test';
+import { newest, origin, project, published, verifyRelease } from './release.mjs';
+
+const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const latest = { id: 4, draft: false, published_at: '2026-01-04T00:00:00Z', prerelease: true };
+const earlier = { ...latest, id: 3, published_at: '2026-01-03T00:00:00Z', prerelease: false };
+
+test('publication date wins across channels, with a deterministic tie break', () => {
+  const invalid = [{ ...latest, draft: true, id: 10 }, { ...latest, published_at: null },
+    { ...latest, published_at: 'not a date' }];
+  assert.throws(() => newest(invalid), /No published/);
+  assert.equal(newest([...invalid, earlier, { ...latest, id: 2 }, latest]), latest);
+  const regular = { ...earlier, published_at: '2026-01-05T00:00:00Z' };
+  assert.equal(newest([latest, regular]), regular);
+});
+
+test('checks every API page and fails closed on listing errors', async () => {
+  let page = 0;
+  assert.deepEqual(await published(async url => {
+    assert.equal(url, 'https://api.github.com/repos/' + project + '/releases?per_page=100&page=' + ++page);
+    return Response.json(page === 1 ? Array(100).fill(earlier) : [latest]);
+  }), latest);
+  assert.equal(page, 2);
+  await assert.rejects(published(async () => new Response(null, { status: 503 })), /listing failed/);
+  await assert.rejects(published(async () => Response.json({})), /Invalid release list/);
+});
+
+// All assets and signatures are generated in memory. No release access is required.
+function fixture(changes = {}) {
+  const exe = Buffer.from('mock installer');
+  const manifest = { schema: 4, product: 'pingpong', channel: 'stable', platform: 'windows-x64',
+    version: '1.2.3', min_supported_version: '1.0.0', size: exe.length,
+    sha256: hash(exe).toUpperCase(), index_sha256: 'A'.repeat(64), ...changes };
+  const signature = sign('sha256', Buffer.from(JSON.stringify(manifest)), privateKey).toString('base64');
+  const meta = Buffer.from(JSON.stringify({ manifest, signature }));
+  const asset = (name, data) => ({ name, state: 'uploaded', size: data.length, digest: 'sha256:' + hash(data),
+    browser_download_url: origin + '/releases/download/v1.2.3/' + name });
+  const installer = asset('pingpong-1.2.3-windows-x64-setup.exe', exe);
+  const metadata = asset('pingpong-update-v4.json', meta);
+  const release = { ...latest, tag_name: 'v1.2.3', assets: [installer, metadata] };
+  const fetcher = async url => new Response(url === metadata.browser_download_url ? meta : exe);
+  return { release, installer, metadata, meta, exe, check: () => verifyRelease(release, fetcher, publicKey) };
+}
+
+test('verifies a beta and regular release, even when GitHub provides no digests', async () => {
+  const f = fixture();
+  assert.equal((await f.check()).beta, true);
+  f.release.prerelease = false;
+  for (const asset of f.release.assets) delete asset.digest;
+  assert.equal((await f.check()).beta, false);
+});
+
+test('rejects drafts, invalid tags, missing, duplicated and misdirected assets', async () => {
+  const { release, installer, metadata, check } = fixture();
+  let calls = 0;
+  for (const patch of [{ draft: true }, { published_at: null }, { tag_name: 'v01.2.3' },
+    { assets: [installer] }, { assets: [installer, metadata, metadata] }]) {
+    await assert.rejects(verifyRelease({ ...release, ...patch }, () => { calls++; }, publicKey));
+  }
+  assert.equal(calls, 0);
+  installer.browser_download_url = 'https://example.invalid/installer.exe';
+  await assert.rejects(check(), /Unexpected asset link/);
+});
+
+test('valid signatures cannot override release constraints', async () => {
+  for (const change of [{ schema: 3 }, { version: '1.2.4' }, { min_supported_version: '2.0.0' },
+    { size: 1 }, { sha256: 'B'.repeat(64) }, { index_sha256: 'invalid' }, { extra: 1 }]) {
+    await assert.rejects(fixture(change).check());
+  }
+});
+
+test('detects signature, installer, digest and transport errors independently', async () => {
+  const f = fixture();
+  f.meta[f.meta.length - 3] = f.meta.at(-3) === 65 ? 66 : 65;
+  f.metadata.digest = 'sha256:' + hash(f.meta);
+  await assert.rejects(f.check(), /signature verification failed/);
+  const g = fixture();
+  g.exe[0] ^= 1;
+  await assert.rejects(g.check(), /GitHub digest mismatch/);
+  delete g.installer.digest;
+  await assert.rejects(g.check(), /Installer does not match/);
+  g.metadata.size++;
+  await assert.rejects(g.check(), /Truncated/);
+  g.metadata.size -= 2;
+  await assert.rejects(g.check(), /Oversized/);
+});
