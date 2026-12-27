@@ -97,12 +97,15 @@ export async function verifyRelease(r, fetcher = fetch, key = publicKey) {
   return info;
 }
 
-export async function published(fetcher = fetch) {
+export async function published(fetcher = fetch, token) {
   const results = [];
+  const headers = {Accept:'application/vnd.github+json','Cache-Control':'no-cache'};
+  // Hosted runners can exhaust the shared anonymous quota. Authenticate only
+  // the fixed API endpoint, never the public installer or its redirects.
+  if (token) headers.Authorization = 'Bearer ' + token;
   for (let page = 1; ; ++page) {
     const url = 'https://api.github.com/repos/' + project + '/releases?per_page=100&page=' + page;
-    const res = await fetcher(url, {redirect:'error', signal:AbortSignal.timeout(20000),
-      headers:{Accept:'application/vnd.github+json','Cache-Control':'no-cache'}});
+    const res = await fetcher(url, {redirect:'error', signal:AbortSignal.timeout(20000), headers});
     assert.equal(res.status,200,'Release listing failed: ' + res.status);
     const items = await res.json();
     assert(Array.isArray(items), 'Invalid release list');

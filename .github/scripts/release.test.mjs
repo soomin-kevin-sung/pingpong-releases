@@ -28,6 +28,20 @@ test('checks every API page and fails closed on listing errors', async () => {
   await assert.rejects(published(async () => Response.json({})), /Invalid release list/);
 });
 
+test('authenticates the repository API only and filters private drafts', async () => {
+  const listing = await published(async (url, options) => {
+    assert.equal(new URL(url).origin, 'https://api.github.com');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    return Response.json([{...latest, draft: true}, earlier]);
+  }, 'test-token');
+  assert.deepEqual(listing, earlier);
+  await published(async (_, options) => {
+    assert.equal(options.headers.Authorization, undefined);
+    return Response.json([latest]);
+  });
+});
+
 // All assets and signatures are generated in memory. No release access is required.
 function fixture(changes = {}) {
   const exe = Buffer.from('mock installer');

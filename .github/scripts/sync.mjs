@@ -5,9 +5,9 @@ import { readme } from './format.mjs';
 import { published, verifyRelease } from './release.mjs';
 
 async function select() {
-  const candidate = await published();
+  const candidate = await published(fetch, process.env.RELEASE_LIST_TOKEN);
   const info = await verifyRelease(candidate);
-  const latest = await published();
+  const latest = await published(fetch, process.env.RELEASE_LIST_TOKEN);
   assert.equal(latest.id, candidate.id, 'A newer release was published during verification');
   assert.equal(latest.updated_at, candidate.updated_at, 'Release changed during verification');
   return info;
