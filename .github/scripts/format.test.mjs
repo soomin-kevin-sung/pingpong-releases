@@ -5,11 +5,23 @@ import { readme } from './format.mjs';
 import { describe, origin } from './release.mjs';
 
 const original = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
-function fixture(v, beta) {
+function fixture(v, beta, mac = false) {
+  const names = ['pingpong-'+v+'-windows-x64-setup.exe','pingpong-update-v4.json'];
+  if (mac) names.push('pingpong-'+v+'-macos-arm64.zip','pingpong-macos-arm64.json');
   return describe({tag_name:'v'+v, draft:false, prerelease:beta, published_at:'2026-12-24T12:13:14Z',
-    assets:['pingpong-'+v+'-windows-x64-setup.exe','pingpong-update-v4.json'].map(name =>
+    assets:names.map(name =>
       ({name, browser_download_url:origin+'/releases/download/v'+v+'/'+name, state:'uploaded', size:321}))});
 }
+
+test('shows both platforms only when both are present and clears a superseded Mac link', () => {
+  const dual = readme(original, fixture('0.1.18', true, true));
+  assert.equal(readme(dual, fixture('0.1.18', true, true)), dual);
+  assert(dual.includes('/download/v0.1.18/pingpong-0.1.18-macos-arm64.zip'));
+  assert(dual.includes('Apple Silicon') && dual.includes('공증') && dual.includes('알 수 없는 게시자'));
+  const next = readme(dual, fixture('0.1.19', false));
+  assert(!next.includes('macos-arm64') && !next.includes('Apple Silicon'));
+  assert.equal(readme(next, fixture('0.1.18', true, true)), dual);
+});
 
 test('updates installer, release link, channel and instructions together; repeated runs do not change the file', () => {
   const beta = readme(original, fixture('0.1.18', true));

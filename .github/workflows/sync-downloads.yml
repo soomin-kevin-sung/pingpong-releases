@@ -27,7 +27,7 @@ jobs:
           ref: master
       - name: Exercise release selection, signed downloads and README rendering
         run: node --test .github/scripts/*.test.mjs
-      - name: Verify the latest public Windows installer, including betas
+      - name: Verify Windows and any macOS downloads, including betas
         env:
           RELEASE_LIST_TOKEN: ${{ github.token }}
         run: node .github/scripts/sync.mjs

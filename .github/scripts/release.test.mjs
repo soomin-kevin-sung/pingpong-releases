@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
-import { newest, origin, project, published, verifyRelease } from './release.mjs';
+import { downloadData, newest, origin, project, published, verifyRelease } from './release.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -43,21 +43,81 @@ test('authenticates the repository API only and filters private drafts', async (
 });
 
 // All assets and signatures are generated in memory. No release access is required.
-function fixture(changes = {}) {
+function signed(manifest) {
+  const signature = sign('sha256', Buffer.from(JSON.stringify(manifest)), privateKey).toString('base64');
+  return Buffer.from(JSON.stringify({ manifest, signature }));
+}
+function fixture(changes = {}, mac) {
   const exe = Buffer.from('mock installer');
   const manifest = { schema: 4, product: 'pingpong', channel: 'stable', platform: 'windows-x64',
     version: '1.2.3', min_supported_version: '1.0.0', size: exe.length,
     sha256: hash(exe).toUpperCase(), index_sha256: 'A'.repeat(64), ...changes };
-  const signature = sign('sha256', Buffer.from(JSON.stringify(manifest)), privateKey).toString('base64');
-  const meta = Buffer.from(JSON.stringify({ manifest, signature }));
+  const meta = signed(manifest);
   const asset = (name, data) => ({ name, state: 'uploaded', size: data.length, digest: 'sha256:' + hash(data),
     browser_download_url: origin + '/releases/download/v1.2.3/' + name });
   const installer = asset('pingpong-1.2.3-windows-x64-setup.exe', exe);
   const metadata = asset('pingpong-update-v4.json', meta);
   const release = { ...latest, tag_name: 'v1.2.3', assets: [installer, metadata] };
-  const fetcher = async url => new Response(url === metadata.browser_download_url ? meta : exe);
-  return { release, installer, metadata, meta, exe, check: () => verifyRelease(release, fetcher, publicKey) };
+  const files = new Map([[metadata.browser_download_url, meta], [installer.browser_download_url, exe]]);
+  const fetcher = async url => {
+    assert(files.has(url), 'Unexpected download');
+    return new Response(files.get(url));
+  };
+  const result = { release, installer, metadata, meta, exe, check: () => verifyRelease(release, fetcher, publicKey) };
+  if (mac) {
+    const zip = Buffer.from('mock zip');
+    const receipt = signed({ schema: 1, product: 'pingpong', platform: 'macos-arm64', version: '1.2.3',
+      size: zip.length, sha256: hash(zip).toUpperCase(), ...mac });
+    const archive = asset('pingpong-1.2.3-macos-arm64.zip', zip);
+    const proof = asset('pingpong-macos-arm64.json', receipt);
+    release.assets.push(archive, proof);
+    files.set(archive.browser_download_url, zip);
+    files.set(proof.browser_download_url, receipt);
+    Object.assign(result, { zip, receipt, archive, proof });
+  }
+  return result;
 }
+
+test('dual releases yield both verified sizes and old releases keep their original feed', async () => {
+  const dual = fixture({}, {});
+  const base = { version:'1.2.3', beta:true, published:latest.published_at, size:dual.exe.length };
+  assert.deepEqual(downloadData(await fixture().check()), base);
+  assert.deepEqual(downloadData(await dual.check()), { ...base, mac:{ arch:'arm64', size:dual.zip.length } });
+  dual.release.prerelease = false;
+  assert.equal((await dual.check()).beta, false);
+});
+
+test('rejects missing, duplicated, misdirected or mismatched Mac assets', async () => {
+  for (const key of ['proof', 'archive']) {
+    const f = fixture({}, {});
+    f.release.assets = f.release.assets.filter(a => a !== f[key]);
+    await assert.rejects(f.check(), /Incomplete/);
+    f.release.assets.push(f[key], f[key]);
+    await assert.rejects(f.check(), /ambiguous/);
+    f.release.assets.pop();
+    f[key].browser_download_url = 'https://example.invalid/other';
+    await assert.rejects(f.check(), /Unexpected asset link/);
+  }
+  for (const change of [{schema:2}, {product:'other'}, {platform:'macos-x64'}, {version:'1.2.4'},
+    {size:999}, {sha256:'B'.repeat(64)}, {extra:1}]) {
+    await assert.rejects(fixture({}, change).check());
+  }
+});
+
+test('independent verification of both signatures and both downloads is required', async () => {
+  const f = fixture({}, {});
+  f.receipt[f.receipt.length - 3] = f.receipt.at(-3) === 65 ? 66 : 65;
+  delete f.proof.digest;
+  await assert.rejects(f.check(), /Invalid macOS receipt signature/);
+  const g = fixture({}, {});
+  g.zip[0] ^= 1;
+  delete g.archive.digest;
+  await assert.rejects(g.check(), /macOS download does not match/);
+  const h = fixture({}, {});
+  h.exe[0] ^= 1;
+  delete h.installer.digest;
+  await assert.rejects(h.check(), /Installer does not match/);
+});
 
 test('verifies a beta and regular release, even when GitHub provides no digests', async () => {
   const f = fixture();

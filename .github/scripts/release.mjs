@@ -47,8 +47,16 @@ export function describe(r) {
   }
   const installer = asset(file, maxBytes);
   const metadata = asset(metaName, 2048);
+  const archive = 'pingpong-' + version + '-macos-arm64.zip';
+  const receipt = 'pingpong-macos-arm64.json';
+  const macFiles = r.assets.filter(a => /macos|\.(dmg|pkg)$/i.test(a.name));
+  let mac;
+  if (macFiles.length) {
+    assert.equal(macFiles.length, 2, 'Incomplete or ambiguous macOS assets');
+    mac = { installer: asset(archive, maxBytes), metadata: asset(receipt, 2048) };
+  }
   return { tag, version, beta: r.prerelease, published: r.published_at,
-    release: origin + '/releases/tag/' + tag, installer, metadata };
+    release: origin + '/releases/tag/' + tag, installer, metadata, mac };
 }
 
 export function verifyMetadata(bytes, release, key = publicKey) {
@@ -94,7 +102,29 @@ export async function verifyRelease(r, fetcher = fetch, key = publicKey) {
   const digest = verifyMetadata(data, info, key);
   const actual = await download(info.installer, fetcher);
   assert.equal(actual, digest, 'Installer does not match signed SHA-256');
+  if (info.mac) {
+    // Separate download receipt. The Windows v4 update format remains unchanged.
+    const bytes = await download(info.mac.metadata, fetcher, true);
+    const {manifest, signature} = JSON.parse(bytes.toString('utf8'));
+    assert.equal(typeof signature, 'string');
+    assert(/^[A-Za-z0-9+/]{512}$/.test(signature), 'Bad macOS signature encoding');
+    assert(typeof manifest.sha256 === 'string' && /^[A-F0-9]{64}$/.test(manifest.sha256));
+    const expected = {schema:1, product:'pingpong', platform:'macos-arm64',
+      version:info.version, size:info.mac.installer.size, sha256:manifest.sha256};
+    assert(bytes.equals(Buffer.from(JSON.stringify({manifest:expected,signature}))), 'Wrong macOS receipt');
+    assert(verify('sha256', Buffer.from(JSON.stringify(expected)), key, Buffer.from(signature,'base64')),
+      'Invalid macOS receipt signature');
+    assert.equal(await download(info.mac.installer, fetcher), expected.sha256.toLowerCase(),
+      'macOS download does not match signed SHA-256');
+  }
   return info;
+}
+
+export function downloadData(info) {
+  const data = {version:info.version, beta:info.beta, published:info.published,
+    size:info.installer.size};
+  if (info.mac) data.mac = {arch:'arm64',size:info.mac.installer.size};
+  return data;
 }
 
 export async function published(fetcher = fetch, token) {

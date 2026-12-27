@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readme } from './format.mjs';
-import { published, verifyRelease } from './release.mjs';
+import { published, verifyRelease, downloadData } from './release.mjs';
 
 async function select() {
   const candidate = await published(fetch, process.env.RELEASE_LIST_TOKEN);
@@ -28,8 +28,7 @@ for (const delay of [0, 8, 24, 45]) {
 
 const before = readFileSync('README.md', 'utf8');
 const after = readme(before, info);
-const data = { version: info.version, beta: info.beta, published: info.published,
-  size: info.installer.size };
-console.log('Verified signed v4 metadata and Windows installer SHA-256:', data);
+const data = downloadData(info);
+console.log('Verified signed release metadata and downloads:', data);
 if (before !== after) writeFileSync('README.md', after);
 writeFileSync('.github/download.json', JSON.stringify(data, null, 2) + '\n');
