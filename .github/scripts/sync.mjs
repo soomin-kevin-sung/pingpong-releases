@@ -1,24 +1,14 @@
-import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readme } from './format.mjs';
-import { published, verifyRelease, downloadData } from './release.mjs';
-
-async function select() {
-  const candidate = await published(fetch, process.env.RELEASE_LIST_TOKEN);
-  const info = await verifyRelease(candidate);
-  const latest = await published(fetch, process.env.RELEASE_LIST_TOKEN);
-  assert.equal(latest.id, candidate.id, 'A newer release was published during verification');
-  assert.equal(latest.updated_at, candidate.updated_at, 'Release changed during verification');
-  return info;
-}
+import { verifiedDownloads, downloadData } from './release.mjs';
 
 // GitHub may still be processing uploads at the time of the publish event.
 let info;
 for (const delay of [0, 8, 24, 45]) {
   if (delay) await sleep(delay * 1000);
   try {
-    info = await select();
+    info = await verifiedDownloads(fetch, process.env.RELEASE_LIST_TOKEN);
     break;
   } catch (err) {
     if (!process.env.GITHUB_ACTIONS || delay === 45) throw err;

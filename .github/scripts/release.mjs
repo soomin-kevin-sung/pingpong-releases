@@ -6,6 +6,7 @@ export const project = 'soomin-kevin-sung/pingpong-releases';
 export const origin = 'https://github.com/' + project;
 const publicKey = createPublicKey(readFileSync(new URL('updater-public.pem', import.meta.url)));
 const maxBytes = 256 * 1024 * 1024;
+const macAsset = a => /macos|\.(dmg|pkg)$/i.test(a.name);
 const metaName = 'pingpong-update-v4.json';
 const part = '(?:0|[1-9][0-9]{0,4})';
 const triplet = new RegExp('^' + [part,part,part].join('\\.') + '$');
@@ -49,7 +50,7 @@ export function describe(r) {
   const metadata = asset(metaName, 2048);
   const archive = 'pingpong-' + version + '-macos-arm64.zip';
   const receipt = 'pingpong-macos-arm64.json';
-  const macFiles = r.assets.filter(a => /macos|\.(dmg|pkg)$/i.test(a.name));
+  const macFiles = r.assets.filter(macAsset);
   let mac;
   if (macFiles.length) {
     assert.equal(macFiles.length, 2, 'Incomplete or ambiguous macOS assets');
@@ -124,7 +125,24 @@ export function downloadData(info) {
   const data = {version:info.version, beta:info.beta, published:info.published,
     size:info.installer.size};
   if (info.mac) data.mac = {arch:'arm64',size:info.mac.installer.size};
+  // The desktop updater treats mac as an asset of the top-level version.
+  // A previous Mac release is a website download only.
+  if (info.macFallback) {
+    const previous = info.macFallback;
+    data.macFallback = {version:previous.version, beta:previous.beta,
+      arch:'arm64', size:previous.mac.installer.size};
+  }
   return data;
+}
+
+function targets(releases) {
+  const current = newest(releases);
+  if (current.assets.some(macAsset)) return {current};
+  // Inspect all published tags, independent of pagination and beta status.
+  // Partial Mac assets are an error, never a reason to skip verification.
+  const prior = releases.filter(r => r.draft === false && Number.isFinite(Date.parse(r.published_at))
+    && r.assets.some(macAsset));
+  return prior.length ? {current, previousMac:newest(prior)} : {current};
 }
 
 export async function published(fetcher = fetch, token) {
@@ -140,6 +158,22 @@ export async function published(fetcher = fetch, token) {
     const items = await res.json();
     assert(Array.isArray(items), 'Invalid release list');
     results.push(...items);
-    if (items.length < 100) return newest(results);
+    if (items.length < 100) return targets(results);
   }
+}
+
+export async function verifiedDownloads(fetcher = fetch, token, key = publicKey) {
+  const before = await published(fetcher, token);
+  const info = await verifyRelease(before.current, fetcher, key);
+  if (before.previousMac) {
+    const previous = await verifyRelease(before.previousMac, fetcher, key);
+    assert(previous.mac && previous.tag !== info.tag, 'Invalid previous Mac release');
+    info.macFallback = previous;
+  }
+  const after = await published(fetcher, token);
+  for (const source of ['current', 'previousMac']) {
+    assert.equal(after[source]?.id, before[source]?.id, 'Release selection changed during verification');
+    assert.equal(after[source]?.updated_at, before[source]?.updated_at, 'Release changed during verification');
+  }
+  return info;
 }

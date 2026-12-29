@@ -12,11 +12,13 @@ function section(markdown, name, content) {
 }
 
 export function readme(markdown, info) {
-  const label = info.beta ? '베타' : '정식';
-  const mac = info.mac ? '**[macOS (Apple Silicon) 다운로드](' + info.mac.installer.url + ')** · ' : '';
-  const line = '**[Windows x64 다운로드](' + info.installer.url + ')** · ' + mac
-    + info.tag + ' ' + label + ' · [변경 사항](' + info.release + ')'
-    + (info.mac ? '\n\nMac 실험판은 macOS 14 이상이 필요합니다. Apple Developer ID 서명과 공증이 없어 실행이 차단될 수 있습니다.' : '');
+  const notes = r => r.tag + (r.beta ? ' 베타' : ' 정식') + ' · [변경 사항](' + r.release + ')';
+  const macDownload = r => '**[macOS (Apple Silicon) 다운로드](' + r.mac.installer.url + ')** · ';
+  let line = '**[Windows x64 다운로드](' + info.installer.url + ')** · '
+    + (info.mac ? macDownload(info) : '') + notes(info);
+  if (info.macFallback) line += '\n\n' + macDownload(info.macFallback) + notes(info.macFallback);
+  if (info.mac || info.macFallback)
+    line += '\n\nMac 실험판은 macOS 14 이상이 필요합니다. Apple Developer ID 서명과 공증이 없어 실행이 차단될 수 있습니다.';
   const updated = section(markdown, 'download', line);
   return section(updated, 'upgrade', info.beta
     ? '이 베타는 자동으로 설치되지 않습니다.'

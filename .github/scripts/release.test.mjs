@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
-import { downloadData, newest, origin, project, published, verifyRelease } from './release.mjs';
+import { downloadData, newest, origin, project, published, verifyRelease, verifiedDownloads } from './release.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const latest = { id: 4, draft: false, published_at: '2026-01-04T00:00:00Z', prerelease: true };
+const latest = { id: 4, draft: false, assets:[], published_at: '2026-01-04T00:00:00Z', prerelease: true };
 const earlier = { ...latest, id: 3, published_at: '2026-01-03T00:00:00Z', prerelease: false };
 
 test('publication date wins across channels, with a deterministic tie break', () => {
@@ -22,7 +22,7 @@ test('checks every API page and fails closed on listing errors', async () => {
   assert.deepEqual(await published(async url => {
     assert.equal(url, 'https://api.github.com/repos/' + project + '/releases?per_page=100&page=' + ++page);
     return Response.json(page === 1 ? Array(100).fill(earlier) : [latest]);
-  }), latest);
+  }), {current:latest});
   assert.equal(page, 2);
   await assert.rejects(published(async () => new Response(null, { status: 503 })), /listing failed/);
   await assert.rejects(published(async () => Response.json({})), /Invalid release list/);
@@ -35,7 +35,7 @@ test('authenticates the repository API only and filters private drafts', async (
     assert.equal(options.headers.Authorization, 'Bearer test-token');
     return Response.json([{...latest, draft: true}, earlier]);
   }, 'test-token');
-  assert.deepEqual(listing, earlier);
+  assert.deepEqual(listing, {current:earlier});
   await published(async (_, options) => {
     assert.equal(options.headers.Authorization, undefined);
     return Response.json([latest]);
@@ -47,28 +47,28 @@ function signed(manifest) {
   const signature = sign('sha256', Buffer.from(JSON.stringify(manifest)), privateKey).toString('base64');
   return Buffer.from(JSON.stringify({ manifest, signature }));
 }
-function fixture(changes = {}, mac) {
+function fixture(changes = {}, mac, version = '1.2.3') {
   const exe = Buffer.from('mock installer');
   const manifest = { schema: 4, product: 'pingpong', channel: 'stable', platform: 'windows-x64',
-    version: '1.2.3', min_supported_version: '1.0.0', size: exe.length,
+    version, min_supported_version: '1.0.0', size: exe.length,
     sha256: hash(exe).toUpperCase(), index_sha256: 'A'.repeat(64), ...changes };
   const meta = signed(manifest);
   const asset = (name, data) => ({ name, state: 'uploaded', size: data.length, digest: 'sha256:' + hash(data),
-    browser_download_url: origin + '/releases/download/v1.2.3/' + name });
-  const installer = asset('pingpong-1.2.3-windows-x64-setup.exe', exe);
+    browser_download_url: origin + '/releases/download/v' + version + '/' + name });
+  const installer = asset('pingpong-' + version + '-windows-x64-setup.exe', exe);
   const metadata = asset('pingpong-update-v4.json', meta);
-  const release = { ...latest, tag_name: 'v1.2.3', assets: [installer, metadata] };
+  const release = { ...latest, tag_name:'v' + version, assets: [installer, metadata] };
   const files = new Map([[metadata.browser_download_url, meta], [installer.browser_download_url, exe]]);
   const fetcher = async url => {
     assert(files.has(url), 'Unexpected download');
     return new Response(files.get(url));
   };
-  const result = { release, installer, metadata, meta, exe, check: () => verifyRelease(release, fetcher, publicKey) };
+  const result = { release, installer, metadata, meta, exe, fetcher, check: () => verifyRelease(release, fetcher, publicKey) };
   if (mac) {
     const zip = Buffer.from('mock zip');
-    const receipt = signed({ schema: 1, product: 'pingpong', platform: 'macos-arm64', version: '1.2.3',
+    const receipt = signed({ schema: 1, product: 'pingpong', platform: 'macos-arm64', version,
       size: zip.length, sha256: hash(zip).toUpperCase(), ...mac });
-    const archive = asset('pingpong-1.2.3-macos-arm64.zip', zip);
+    const archive = asset('pingpong-' + version + '-macos-arm64.zip', zip);
     const proof = asset('pingpong-macos-arm64.json', receipt);
     release.assets.push(archive, proof);
     files.set(archive.browser_download_url, zip);
@@ -77,6 +77,48 @@ function fixture(changes = {}, mac) {
   }
   return result;
 }
+
+function catalog({both = false, change = false} = {}) {
+  const current = fixture({}, both ? {} : undefined, '1.2.4');
+  const previous = fixture({}, {});
+  Object.assign(previous.release, earlier, {assets:previous.release.assets});
+  let listing = 0;
+  const check = () => verifiedDownloads(async (url, options) => {
+    if (url.startsWith('https://api.github.com/')) {
+      assert.equal(options.headers.Authorization, 'Bearer test-token');
+      if (++listing > 1 && change) previous.release.updated_at = '2026-01-05T00:00:00Z';
+      return Response.json([current.release, {...previous.release, id:5, draft:true}, previous.release]);
+    }
+    assert.equal(options.headers, undefined);
+    return (url.includes('/v1.2.4/') ? current : previous).fetcher(url);
+  }, 'test-token', publicKey);
+  return {current, previous, check};
+}
+
+test('a Windows-only beta preserves the last verified Mac release without offering it as an update', async () => {
+  const f = catalog();
+  const data = downloadData(await f.check());
+  assert.equal(data.version, '1.2.4');
+  assert.equal(data.beta, true);
+  assert(!Object.hasOwn(data, 'mac'));
+  assert.deepEqual(data.macFallback, {version:'1.2.3', beta:false, arch:'arm64', size:f.previous.zip.length});
+  const dual = catalog({both:true});
+  dual.previous.release.assets.pop();
+  const paired = downloadData(await dual.check());
+  assert(!Object.hasOwn(paired, 'macFallback'));
+  assert.deepEqual(paired.mac, {arch:'arm64', size:dual.current.zip.length});
+});
+
+test('rejects incomplete, altered and changing fallback releases', async () => {
+  const partial = catalog();
+  partial.previous.release.assets.pop();
+  await assert.rejects(partial.check(), /Incomplete/);
+  const altered = catalog();
+  altered.previous.zip[0] ^= 1;
+  delete altered.previous.archive.digest;
+  await assert.rejects(altered.check(), /macOS download does not match/);
+  await assert.rejects(catalog({change:true}).check(), /Release changed/);
+});
 
 test('dual releases yield both verified sizes and old releases keep their original feed', async () => {
   const dual = fixture({}, {});

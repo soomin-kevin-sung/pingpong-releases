@@ -13,7 +13,7 @@ function fixture(v, beta, mac = false) {
       ({name, browser_download_url:origin+'/releases/download/v'+v+'/'+name, state:'uploaded', size:321}))});
 }
 
-test('shows both platforms only when both are present and clears a superseded Mac link', () => {
+test('removes a Mac link only when no verified Mac download is available', () => {
   const dual = readme(original, fixture('0.1.18', true, true));
   assert.equal(readme(dual, fixture('0.1.18', true, true)), dual);
   assert(dual.includes('/download/v0.1.18/pingpong-0.1.18-macos-arm64.zip'));
@@ -21,6 +21,19 @@ test('shows both platforms only when both are present and clears a superseded Ma
   const next = readme(dual, fixture('0.1.19', false));
   assert(!next.includes('macos-arm64') && !next.includes('Apple Silicon'));
   assert.equal(readme(next, fixture('0.1.18', true, true)), dual);
+});
+
+test('shows separate versions, channels and release notes when the Mac build is older', () => {
+  const current = fixture('0.1.19', true);
+  current.macFallback = fixture('0.1.18', false, true);
+  const page = readme(original, current);
+  assert(page.includes('v0.1.19 베타') && page.includes('v0.1.18 정식'));
+  assert(page.includes('/download/v0.1.19/pingpong-0.1.19-windows-x64-setup.exe'));
+  assert(page.includes('/download/v0.1.18/pingpong-0.1.18-macos-arm64.zip'));
+  assert(page.includes('/tag/v0.1.18)') && page.includes('/tag/v0.1.19)'));
+  assert(!page.includes('0.1.19-macos') && page.includes('공증'));
+  assert.equal(readme(page, current), page);
+  assert(!readme(page, fixture('0.1.20', true, true)).includes('0.1.18'));
 });
 
 test('updates installer, release link, channel and instructions together; repeated runs do not change the file', () => {
