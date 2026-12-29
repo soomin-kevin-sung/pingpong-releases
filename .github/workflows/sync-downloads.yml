@@ -31,9 +31,12 @@ jobs:
         env:
           RELEASE_LIST_TOKEN: ${{ github.token }}
         run: node .github/scripts/sync.mjs
-      - name: Publish the README and website data together
+      - name: Publish verified update channels and download links together
         run: |
           git add -- README.md .github/download.json
+          for file in .github/updates/windows-x64/{stable,beta}.json; do
+            if [ -f "$file" ]; then git add -- "$file"; fi
+          done
           git diff --cached --check
           if git diff --cached --quiet; then
             echo 'Downloads already current.'
@@ -41,5 +44,5 @@ jobs:
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Sync verified PingPong download links'
+          git commit -m 'Sync verified PingPong update channels and downloads'
           git push origin HEAD:master

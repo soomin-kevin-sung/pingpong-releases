@@ -6,7 +6,10 @@ import { describe, origin } from './release.mjs';
 
 const original = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
 function fixture(v, beta, mac = false) {
-  const names = ['pingpong-'+v+'-windows-x64-setup.exe','pingpong-update-v4.json'];
+  const names = ['pingpong-'+v+'-windows-x64-setup.exe'];
+  const legacy = v === '0.1.18' || v === '0.1.19';
+  if (legacy || !beta) names.push('pingpong-update-v4.json');
+  if (!legacy) names.push('pingpong-update-v5.json');
   if (mac) names.push('pingpong-'+v+'-macos-arm64.zip','pingpong-macos-arm64.json');
   return describe({tag_name:'v'+v, draft:false, prerelease:beta, published_at:'2026-12-24T12:13:14Z',
     assets:names.map(name =>
@@ -33,7 +36,10 @@ test('shows separate versions, channels and release notes when the Mac build is 
   assert(page.includes('/tag/v0.1.18)') && page.includes('/tag/v0.1.19)'));
   assert(!page.includes('0.1.19-macos') && page.includes('공증'));
   assert.equal(readme(page, current), page);
-  assert(!readme(page, fixture('0.1.20', true, true)).includes('0.1.18'));
+  const modern = readme(page, fixture('0.1.20', true, true));
+  assert(!modern.includes('0.1.18') && modern.includes('정식판 사용자는 새 정식판만'));
+  assert(!modern.includes('자동으로 설치되지 않습니다'));
+  assert(readme(modern, fixture('0.1.21', false)).includes('정식판 사용자는 새 정식판만'));
 });
 
 test('updates installer, release link, channel and instructions together; repeated runs do not change the file', () => {
