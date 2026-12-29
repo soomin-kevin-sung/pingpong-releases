@@ -3,7 +3,7 @@
 서로 다른 곳에 있는 PC를 하나의 가상 LAN으로 연결해 친구와 함께 게임할 수 있습니다.
 
 <!-- pingpong:download -->
-**[Windows x64 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.20/pingpong-0.1.20-windows-x64-setup.exe)** · v0.1.20 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.20)
+**[Windows x64 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.21/pingpong-0.1.21-windows-x64-setup.exe)** · v0.1.21 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.21)
 
 **[macOS (Apple Silicon) 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.18/pingpong-0.1.18-macos-arm64.zip)** · v0.1.18 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.18)
 
