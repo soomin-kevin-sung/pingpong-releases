@@ -3,7 +3,7 @@
 서로 다른 곳에 있는 PC를 하나의 가상 LAN으로 연결해 친구와 함께 게임할 수 있습니다.
 
 <!-- pingpong:download -->
-**[Windows x64 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.19/pingpong-0.1.19-windows-x64-setup.exe)** · v0.1.19 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.19)
+**[Windows x64 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.20/pingpong-0.1.20-windows-x64-setup.exe)** · v0.1.20 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.20)
 
 **[macOS (Apple Silicon) 다운로드](https://github.com/soomin-kevin-sung/pingpong-releases/releases/download/v0.1.18/pingpong-0.1.18-macos-arm64.zip)** · v0.1.18 베타 · [변경 사항](https://github.com/soomin-kevin-sung/pingpong-releases/releases/tag/v0.1.18)
 
@@ -16,7 +16,9 @@ Windows 설치에는 관리자 승인이 필요합니다. ‘알 수 없는 게�
 <summary>Windows에 이전 버전이 설치되어 있다면</summary>
 
 <!-- pingpong:upgrade -->
-이 베타는 자동으로 설치되지 않습니다.
+0.1.20부터 베타 사용자는 새 베타와 정식판을, 정식판 사용자는 새 정식판만 자동으로 받습니다. 앱 메뉴에서 ‘핑퐁 종료’를 선택하면 준비된 업데이트가 설치됩니다.
+
+수동으로 설치하려면 아래 순서를 따르세요.
 <!-- /pingpong:upgrade -->
 
 1. 트레이에서 핑퐁을 종료합니다.
